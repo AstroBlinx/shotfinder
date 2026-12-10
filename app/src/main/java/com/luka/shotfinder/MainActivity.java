@@ -10,6 +10,9 @@ import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.Sensor;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CaptureRequest;
+import android.util.Range;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
@@ -33,6 +36,10 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.camera.camera2.interop.Camera2CameraControl;
+import androidx.camera.camera2.interop.Camera2CameraInfo;
+import androidx.camera.camera2.interop.CaptureRequestOptions;
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
 import androidx.camera.core.Camera;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.FocusMeteringAction;
@@ -45,6 +52,8 @@ import androidx.camera.core.Preview;
 import androidx.camera.core.UseCaseGroup;
 import androidx.camera.core.ViewPort;
 import androidx.camera.core.ZoomState;
+import androidx.camera.extensions.ExtensionMode;
+import androidx.camera.extensions.ExtensionsManager;
 import androidx.camera.core.resolutionselector.AspectRatioStrategy;
 import androidx.camera.core.resolutionselector.ResolutionSelector;
 import androidx.camera.core.resolutionselector.ResolutionStrategy;
@@ -77,9 +86,23 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
 
     private PreviewView preview;
     private OverlayView overlay;
-    private TextView guide, note, hint, scan, gridBtn, sceneBtn, autoBtn, adjLabel, message, reviewNote;
+    private TextView guide, note, hint, scan, gridBtn, sceneBtn, autoBtn, proBtn, proLabel, modes, adjLabel, message, reviewNote;
     private LinearLayout aspects, zooms, looks, frames, adjusts;
-    private SeekBar adjBar;
+    private SeekBar adjBar, proBar;
+    private LinearLayout proPanel, proChips;
+
+    // camera sessions: the normal one (with live AI) and the phone's Night mode, swapped in at the shutter
+    private ProcessCameraProvider provider;
+    private Preview previewUC;
+    private ImageAnalysis analysisUC;
+    private ViewPort viewPort;
+    private ExtensionsManager extensions;
+    private boolean nightAvail, hdrAvail, extChecked;
+
+    // pro mode
+    private boolean proSupported, proOn;
+    private long[] shutters; private int[] isos;
+    private int shutterIdx, isoIdx, proParam;   // proParam 0 = shutter, 1 = ISO
     private ImageView thumb, reviewImage;
     private View review, flash, shutter;
 
@@ -139,6 +162,12 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
         gridBtn = findViewById(R.id.gridBtn);
         sceneBtn = findViewById(R.id.sceneBtn);
         autoBtn = findViewById(R.id.autoBtn);
+        proBtn = findViewById(R.id.proBtn);
+        proLabel = findViewById(R.id.proLabel);
+        proBar = findViewById(R.id.proBar);
+        proPanel = findViewById(R.id.proPanel);
+        proChips = findViewById(R.id.proChips);
+        modes = findViewById(R.id.modes);
         adjusts = findViewById(R.id.adjusts);
         adjBar = findViewById(R.id.adjBar);
         adjLabel = findViewById(R.id.adjLabel);
@@ -195,6 +224,16 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
             autoScanAt = SystemClock.uptimeMillis() + 800;
             Toast.makeText(this, autoShoot ? "Auto shoot on: it frames and takes the photo for you." : "Auto shoot off", Toast.LENGTH_SHORT).show();
         });
+        proBtn.setOnClickListener(v -> setPro(!proOn));
+        proBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                if (proParam == 0) shutterIdx = progress; else isoIdx = progress;
+                applyPro();
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
+        });
         adjBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
                 if (!fromUser || edit == null) return;
@@ -230,10 +269,11 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
     }
 
     private void bind(ProcessCameraProvider provider) {
-        Preview p = new Preview.Builder().build();
-        p.setSurfaceProvider(preview.getSurfaceProvider());
+        this.provider = provider;
+        previewUC = new Preview.Builder().build();
+        previewUC.setSurfaceProvider(preview.getSurfaceProvider());
 
-        ImageAnalysis ia = new ImageAnalysis.Builder()
+        analysisUC = new ImageAnalysis.Builder()
                 .setResolutionSelector(new ResolutionSelector.Builder()
                         .setResolutionStrategy(new ResolutionStrategy(new Size(640, 480),
                                 ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
@@ -241,7 +281,7 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build();
-        ia.setAnalyzer(analysisExec, analyzer);
+        analysisUC.setAnalyzer(analysisExec, analyzer);
 
         capture = new ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
@@ -252,18 +292,45 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
                         .build())
                 .build();
 
-        UseCaseGroup.Builder group = new UseCaseGroup.Builder().addUseCase(p).addUseCase(ia).addUseCase(capture);
-        ViewPort vp = preview.getViewPort();
-        if (vp != null) group.setViewPort(vp);
-
-        provider.unbindAll();
-        camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, group.build());
+        viewPort = preview.getViewPort();
+        bindNormal();
         analyzer.setViewAspect(preview.getWidth() / (float) Math.max(1, preview.getHeight()));
 
         ZoomState zs = camera.getCameraInfo().getZoomState().getValue();
         if (zs != null) { minZoom = zs.getMinZoomRatio(); maxZoom = zs.getMaxZoomRatio(); zoom = zs.getZoomRatio(); }
         buildZoomChips();
+        setupPro();
+        checkExtensions();
         setGuide("Tap Scan for the best shot", false);
+    }
+
+    /** The everyday session: preview + live AI + full-quality capture. */
+    private void bindNormal() {
+        UseCaseGroup.Builder group = new UseCaseGroup.Builder().addUseCase(previewUC).addUseCase(analysisUC).addUseCase(capture);
+        if (viewPort != null) group.setViewPort(viewPort);
+        provider.unbindAll();
+        camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, group.build());
+        if (Math.abs(zoom - 1f) > 0.01f) camera.getCameraControl().setZoomRatio(zoom);
+        if (proOn) applyPro();
+    }
+
+    /** Asks the phone which of its own camera modes other apps may use, and shows the answer. */
+    private void checkExtensions() {
+        if (extChecked) return;
+        extChecked = true;
+        ListenableFuture<ExtensionsManager> f = ExtensionsManager.getInstanceAsync(this, provider);
+        f.addListener(() -> {
+            try {
+                extensions = f.get();
+                nightAvail = extensions.isExtensionAvailable(CameraSelector.DEFAULT_BACK_CAMERA, ExtensionMode.NIGHT);
+                hdrAvail = extensions.isExtensionAvailable(CameraSelector.DEFAULT_BACK_CAMERA, ExtensionMode.HDR);
+                boolean auto = extensions.isExtensionAvailable(CameraSelector.DEFAULT_BACK_CAMERA, ExtensionMode.AUTO);
+                modes.setText("Phone modes: Night " + (nightAvail ? "✓" : "✗") + " · HDR " + (hdrAvail ? "✓" : "✗")
+                        + " · Auto " + (auto ? "✓" : "✗") + (proSupported ? " · Pro ✓" : ""));
+            } catch (Exception e) {
+                modes.setText("Phone modes: not available on this phone" + (proSupported ? " · Pro ✓" : ""));
+            }
+        }, ContextCompat.getMainExecutor(this));
     }
 
     private void setZoom(float z) {
@@ -280,7 +347,8 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
     private void meterAt(float nx, float ny) {
         if (camera == null) return;
         MeteringPoint pt = preview.getMeteringPointFactory().createPoint(nx * preview.getWidth(), ny * preview.getHeight());
-        FocusMeteringAction a = new FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF | FocusMeteringAction.FLAG_AE)
+        int flags = proOn ? FocusMeteringAction.FLAG_AF : (FocusMeteringAction.FLAG_AF | FocusMeteringAction.FLAG_AE);
+        FocusMeteringAction a = new FocusMeteringAction.Builder(pt, flags)
                 .setAutoCancelDuration(4, TimeUnit.SECONDS).build();
         camera.getCameraControl().startFocusAndMetering(a);
     }
@@ -538,29 +606,175 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
         capturing = true;
         final float rollAtShot = roll;
         final String sceneAtShot = latest != null ? latest.scene : Composer.EVERYDAY;
-        shutter.animate().scaleX(0.88f).scaleY(0.88f).setDuration(80).withEndAction(() ->
-                shutter.animate().scaleX(1f).scaleY(1f).setDuration(120).start()).start();
-        flash.setAlpha(0.7f);
-        flash.animate().alpha(0f).setDuration(250).start();
         final FrameAnalyzer.State s = latest;
         final Composer.Box box = s != null && mode == Mode.LOCKED && s.locked != null ? s.locked.copy() : null;
         final float aspect = ASPECTS[aspectIdx];
         final String n = box != null ? lockNote : (s != null ? s.note : "");
-        capture.takePicture(workExec, new ImageCapture.OnImageCapturedCallback() {
+        shutter.animate().scaleX(0.88f).scaleY(0.88f).setDuration(80).withEndAction(() ->
+                shutter.animate().scaleX(1f).scaleY(1f).setDuration(120).start()).start();
+
+        if (Composer.NIGHT.equals(sceneAtShot) && nightAvail && !proOn && extensions != null) {
+            try { nightCapture(box, aspect, n, sceneAtShot, rollAtShot); return; }
+            catch (Throwable t) { rebindNormalSafe(); }   // fall through to a normal photo
+        }
+        flash.setAlpha(0.7f);
+        flash.animate().alpha(0f).setDuration(250).start();
+        capture.takePicture(workExec, captured(box, aspect, n, sceneAtShot, rollAtShot, false));
+    }
+
+    /** Swaps to the phone's own Night mode just for this shot, then swaps back. */
+    private void nightCapture(Composer.Box box, float aspect, String n, String scene, float roll) {
+        analyzer.setPaused(true);
+        setGuide("Night mode: hold still… a few seconds", false);
+        hint.setText("Your phone is stacking several frames into one.");
+        CameraSelector nightSel = extensions.getExtensionEnabledCameraSelector(CameraSelector.DEFAULT_BACK_CAMERA, ExtensionMode.NIGHT);
+        Preview p = new Preview.Builder().build();
+        p.setSurfaceProvider(preview.getSurfaceProvider());
+        ImageCapture ic = new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build();
+        UseCaseGroup.Builder g = new UseCaseGroup.Builder().addUseCase(p).addUseCase(ic);
+        if (viewPort != null) g.setViewPort(viewPort);
+        provider.unbindAll();
+        Camera c = provider.bindToLifecycle(this, nightSel, g.build());
+        try { if (Math.abs(zoom - 1f) > 0.01f) c.getCameraControl().setZoomRatio(zoom); } catch (Throwable ignored) { }
+        ic.takePicture(workExec, captured(box, aspect, n, scene, roll, true));
+    }
+
+    private void rebindNormalSafe() {
+        try { bindNormal(); }
+        catch (Throwable t) { showMessage("Couldn't restart the camera.\n\n" + t.getMessage()); }
+        analyzer.setPaused(review.getVisibility() == View.VISIBLE);
+    }
+
+    private ImageCapture.OnImageCapturedCallback captured(Composer.Box box, float aspect, String n, String scene,
+                                                          float rollAtShot, boolean night) {
+        return new ImageCapture.OnImageCapturedCallback() {
             @Override
             public void onCaptureSuccess(@NonNull ImageProxy image) {
                 Bitmap full;
                 try { full = decode(image); } catch (Throwable t) { full = null; } finally { image.close(); }
-                if (full == null) { capturing = false; toast("Couldn't read the photo."); return; }
+                if (night) main.post(MainActivity.this::rebindNormalSafe);
+                if (full == null) { main.post(() -> capturing = false); toast("Couldn't read the photo."); return; }
                 Bitmap cropped = cropTo(full, box, aspect);
-                Editor.Params auto = PhotoFinisher.autoParams(cropped, sceneAtShot, rollAtShot);
-                main.post(() -> { capturing = false; openReview(cropped, n, sceneAtShot, auto); });
+                Editor.Params auto = PhotoFinisher.autoParams(cropped, scene, rollAtShot);
+                if (night) {   // already processed by the phone: go gentle
+                    auto.exposure = Math.min(auto.exposure, 0f);
+                    auto.sharpen = 0.08f; auto.clarity = 0.05f;
+                    auto.shadows = Math.min(auto.shadows, 0.1f);
+                }
+                String note2 = night ? join("Shot with your phone's Night mode.", n) : n;
+                main.post(() -> { capturing = false; openReview(cropped, note2, scene, auto); });
             }
 
             @Override
-            public void onError(@NonNull ImageCaptureException e) { capturing = false; toast("Photo failed: " + e.getMessage()); }
-        });
+            public void onError(@NonNull ImageCaptureException e) {
+                main.post(() -> {
+                    capturing = false;
+                    if (night) rebindNormalSafe();
+                });
+                toast("Photo failed: " + e.getMessage());
+            }
+        };
     }
+
+    // ---------------- pro mode ----------------
+
+    private static final long[] SHUTTERS_NS = {
+            250_000L, 500_000L, 1_000_000L, 2_000_000L, 4_000_000L, 8_000_000L, 16_666_667L,
+            33_333_333L, 66_666_667L, 125_000_000L, 250_000_000L, 500_000_000L, 1_000_000_000L};
+    private static final int[] ISOS = {50, 100, 200, 400, 800, 1600, 3200, 6400};
+
+    @androidx.annotation.OptIn(markerClass = ExperimentalCamera2Interop.class)
+    private void setupPro() {
+        try {
+            Camera2CameraInfo info = Camera2CameraInfo.from(camera.getCameraInfo());
+            int[] caps = info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+            boolean manual = false;
+            if (caps != null) for (int c : caps) if (c == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) manual = true;
+            Range<Long> exp = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+            Range<Integer> iso = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+            if (!manual || exp == null || iso == null) return;
+            List<Long> sh = new ArrayList<>();
+            for (long v : SHUTTERS_NS) if (v >= exp.getLower() && v <= exp.getUpper()) sh.add(v);
+            List<Integer> is = new ArrayList<>();
+            for (int v : ISOS) if (v >= iso.getLower() && v <= iso.getUpper()) is.add(v);
+            if (sh.size() < 3 || is.size() < 3) return;
+            shutters = new long[sh.size()]; for (int i = 0; i < shutters.length; i++) shutters[i] = sh.get(i);
+            isos = new int[is.size()]; for (int i = 0; i < isos.length; i++) isos[i] = is.get(i);
+            shutterIdx = indexNear(shutters, 16_666_667L);
+            isoIdx = indexNear(isos, 200);
+            proSupported = true;
+            proBtn.setVisibility(View.VISIBLE);
+            proBtn.setBackground(pill(0x55000000));
+            proChips.removeAllViews();
+            String[] names = {"Shutter", "ISO", "Night preset", "Auto"};
+            for (int i = 0; i < names.length; i++) {
+                final int idx = i;
+                TextView t = chip(names[i], i == 0);
+                t.setOnClickListener(v -> proChip(idx));
+                proChips.addView(t);
+            }
+        } catch (Throwable t) {
+            proSupported = false;
+        }
+    }
+
+    private void proChip(int idx) {
+        if (idx == 3) { setPro(false); return; }
+        if (idx == 2) {   // a sensible starting point for night handheld
+            shutterIdx = indexNear(shutters, 125_000_000L);
+            isoIdx = indexNear(isos, 800);
+            applyPro();
+            idx = 0;
+        }
+        proParam = idx;
+        for (int j = 0; j < proChips.getChildCount(); j++) setChip((TextView) proChips.getChildAt(j), j == idx);
+        proBar.setMax((proParam == 0 ? shutters.length : isos.length) - 1);
+        proBar.setProgress(proParam == 0 ? shutterIdx : isoIdx);
+        showProLabel();
+    }
+
+    private void setPro(boolean on) {
+        if (!proSupported || camera == null) return;
+        proOn = on;
+        proPanel.setVisibility(on ? View.VISIBLE : View.GONE);
+        proBtn.setBackground(pill(on ? OverlayView.YELLOW : 0x55000000));
+        proBtn.setTextColor(on ? 0xFF000000 : 0xFFFFFFFF);
+        if (on) { proChip(0); applyPro(); }
+        else clearPro();
+    }
+
+    @androidx.annotation.OptIn(markerClass = ExperimentalCamera2Interop.class)
+    private void applyPro() {
+        if (!proOn || camera == null || shutters == null) return;
+        long ns = shutters[shutterIdx];
+        try {
+            Camera2CameraControl.from(camera.getCameraControl()).setCaptureRequestOptions(new CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                    .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, ns)
+                    .setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(ns, 33_333_333L))
+                    .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, isos[isoIdx])
+                    .build());
+        } catch (Throwable t) { toast("Pro settings not accepted: " + t.getMessage()); }
+        showProLabel();
+    }
+
+    @androidx.annotation.OptIn(markerClass = ExperimentalCamera2Interop.class)
+    private void clearPro() {
+        try { Camera2CameraControl.from(camera.getCameraControl()).clearCaptureRequestOptions(); } catch (Throwable ignored) { }
+    }
+
+    private void showProLabel() {
+        if (shutters == null) return;
+        long ns = shutters[shutterIdx];
+        String sh = ns >= 1_000_000_000L ? "1 s" : "1/" + Math.round(1e9 / ns) + " s";
+        proLabel.setText(proParam == 0 ? sh : "ISO " + isos[isoIdx]);
+        if (ns >= 66_666_667L) hint.setText("Slow shutter: rest the phone on something solid. Night mode is off in Pro.");
+        else if (isos[isoIdx] >= 1600) hint.setText("High ISO is brighter but grainier.");
+        else hint.setText("Pro: " + sh + " · ISO " + isos[isoIdx]);
+    }
+
+    private static int indexNear(long[] a, long v) { int b = 0; for (int i = 0; i < a.length; i++) if (Math.abs(a[i] - v) < Math.abs(a[b] - v)) b = i; return b; }
+    private static int indexNear(int[] a, int v) { int b = 0; for (int i = 0; i < a.length; i++) if (Math.abs(a[i] - v) < Math.abs(a[b] - v)) b = i; return b; }
 
     private static Bitmap decode(ImageProxy image) {
         ByteBuffer buf = image.getPlanes()[0].getBuffer();

@@ -55,6 +55,7 @@ dependencies {
     implementation "androidx.camera:camera-camera2:$camerax"
     implementation "androidx.camera:camera-lifecycle:$camerax"
     implementation "androidx.camera:camera-view:$camerax"
+    implementation "androidx.camera:camera-extensions:$camerax"
     implementation 'com.google.guava:guava:33.2.1-android'
     implementation 'com.google.mediapipe:tasks-vision:0.10.14'
 }

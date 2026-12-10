@@ -9,6 +9,9 @@ An Android camera that finds the shot while you're taking it.
   "Rotate to level", then "Centred · tap to zoom", and shoot.
 - **Scene types**: recognises Portrait, Pet, Food, Landscape, Sunset, Night or Everyday and changes
   its framing rules, tips and edit to suit. Tap the scene label to pick one yourself.
+- **Night mode**: on phones that allow it (e.g. Pixel 8a/9a), Night scenes are shot with the phone's own
+  Night mode, then the app switches straight back to live coaching. The bottom line shows which modes your phone allows.
+- **Pro mode**: manual shutter speed and ISO, with a Night preset and tips.
 - **Auto shoot**: scans, lines up, zooms and takes the photo by itself when you're steady and level.
 - **Pro edit**: automatic exposure, white balance, highlights/shadows, clarity, sharpening, colour and
   horizon straightening, tuned per scene. Fine-tune with one slider (Light, Contrast, Highlights,

@@ -84,6 +84,19 @@
                 android:textSize="13sp" />
 
             <TextView
+                android:id="@+id/proBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:text="Pro"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/gridBtn"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
@@ -136,6 +149,44 @@
         android:paddingBottom="14dp">
 
         <LinearLayout
+            android:id="@+id/proPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/proChips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:orientation="horizontal" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/proLabel"
+                    android:layout_width="104dp"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <SeekBar
+                    android:id="@+id/proBar"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/zooms"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -151,6 +202,15 @@
             android:text="Tap Scan, or drag on the screen to draw your own frame."
             android:textColor="#FFD60A"
             android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/modes"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center"
+            android:textColor="#9A9A9A"
+            android:textSize="11sp" />
 
         <FrameLayout
             android:layout_width="match_parent"

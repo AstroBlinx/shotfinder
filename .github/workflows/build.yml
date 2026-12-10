@@ -54,6 +54,10 @@ jobs:
             --title "Shotfinder build ${{ github.run_number }}" \
             --notes "Tap Shotfinder.apk below to download and install on Android." \
             --latest
+          # keep every build downloadable on its own, so a bad build never replaces a good one
+          gh release create "build-${{ github.run_number }}" Shotfinder.apk \
+            --title "Shotfinder build ${{ github.run_number }}" \
+            --notes "Older build kept for safety." --latest=false
 
       - name: Save the build log to the build-log branch (so errors can be read without the API)
         if: failure()
