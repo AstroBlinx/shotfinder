@@ -418,7 +418,7 @@ public class MainActivity extends ComponentActivity implements FrameAnalyzer.Lis
         Composer.Box b = analyzer.currentSuggestion();
         if (b == null) {
             mode = Mode.LIVE;
-            Toast.makeText(this, "Couldn't find a shot. Point at something and try again.", Toast.LENGTH_SHORT).show();
+            if (!autoShoot) Toast.makeText(this, "Couldn't find a shot. Point at something and try again.", Toast.LENGTH_SHORT).show();
             return;
         }
         lockNote = latest != null ? latest.note : "";

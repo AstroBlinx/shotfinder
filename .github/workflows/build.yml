@@ -33,7 +33,9 @@ jobs:
           ls -la app/src/main/assets
 
       - name: Build
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Rename
         run: cp app/build/outputs/apk/release/app-release.apk Shotfinder.apk
@@ -52,3 +54,15 @@ jobs:
             --title "Shotfinder build ${{ github.run_number }}" \
             --notes "Tap Shotfinder.apk below to download and install on Android." \
             --latest
+
+      - name: Save the build log to the build-log branch (so errors can be read without the API)
+        if: failure()
+        run: |
+          mkdir /tmp/log && cp build.log /tmp/log/ 2>/dev/null || echo "no build.log" > /tmp/log/build.log
+          cd /tmp/log
+          git init -q -b build-log
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add build.log
+          git commit -q -m "Build ${{ github.run_number }} failed"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" build-log
