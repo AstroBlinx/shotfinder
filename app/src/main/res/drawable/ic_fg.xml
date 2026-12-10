@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- yellow viewfinder corners around a sun on the lower-left third -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFD60A" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M32,44 L32,32 L44,32 M64,32 L76,32 L76,44 M76,64 L76,76 L64,76 M44,76 L32,76 L32,64" />
+    <path android:fillColor="#FFFFFF" android:pathData="M47,61 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+    <path android:strokeColor="#66FFFFFF" android:strokeWidth="2" android:pathData="M36,68 L72,68" />
+</vector>
